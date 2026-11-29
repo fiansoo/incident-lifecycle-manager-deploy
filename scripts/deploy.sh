@@ -122,5 +122,110 @@ else
   exit 1
 fi
 
-log "Image cleanup is disabled until manifest-based retention is installed."
+cleanup_images() {
+  local manifest key reference image image_id containers
+  local images count failed=0
+  local -A keep_refs=()
+  local -A keep_ids=()
+
+  # Read both manifests before deleting anything.
+  for manifest in \
+    "$DEPLOY_DIR/release/current.env" \
+    "$DEPLOY_DIR/release/previous.env"; do
+
+    if [[ ! -r "$manifest" || ! -s "$manifest" ]]; then
+      log "Skipping cleanup: missing or empty manifest: $manifest"
+      return 1
+    fi
+
+    count=0
+
+    while IFS= read -r reference || [[ -n "$reference" ]]; do
+      # Allow blank lines and comments.
+      [[ "$reference" =~ ^[[:space:]]*$ ]] && continue
+      [[ "$reference" =~ ^[[:space:]]*# ]] && continue
+
+      key="${reference%%=*}"
+      reference="${reference#*=}"
+
+      if [[ ! "$key" =~ ^[A-Z][A-Z0-9_]*_IMAGE$ ||
+        -z "$reference" ||
+        "$reference" =~ [[:space:]] ||
+        "$reference" != */* ]]; then
+        log "Skipping cleanup: invalid entry in $manifest"
+        return 1
+      fi
+
+      keep_refs["$reference"]=1
+      count=$((count + 1))
+
+      # Protect aliases of retained images too, including digest references.
+      # Profile-only services may not have their images downloaded locally.
+      if image_id=$(docker image inspect \
+        --format '{{.Id}}' "$reference" 2>/dev/null); then
+        keep_ids["$image_id"]=1
+      fi
+    done <"$manifest"
+
+    if ((count == 0)); then
+      log "Skipping cleanup: no image references in $manifest"
+      return 1
+    fi
+  done
+
+  images=$(docker image ls \
+    --filter 'reference=sofianvagabond/incident-*:*' \
+    --format '{{.Repository}}:{{.Tag}}') || return 1
+
+  while IFS= read -r image; do
+    [[ -n "$image" ]] || continue
+
+    # Preserve exact references listed in either manifest.
+    if [[ -n "${keep_refs[$image]:-}" ]]; then
+      continue
+    fi
+
+    if ! image_id=$(docker image inspect \
+      --format '{{.Id}}' "$image"); then
+      log "Could not inspect: $image"
+      failed=1
+      continue
+    fi
+
+    # Different tags may point to the same retained image.
+    if [[ -n "${keep_ids[$image_id]:-}" ]]; then
+      continue
+    fi
+
+    # Include running AND stopped containers.
+    if ! containers=$(docker ps -aq \
+      --filter "ancestor=$image_id"); then
+      log "Could not check container usage: $image"
+      return 1
+    fi
+
+    if [[ -n "$containers" ]]; then
+      log "KEEP: $image is referenced by a container."
+      continue
+    fi
+
+    log "DELETE: $image"
+
+    # Never force removal.
+    if ! docker image rm "$image"; then
+      log "Could not remove: $image"
+      failed=1
+    fi
+  done <<<"$images"
+
+  return "$failed"
+}
+
+# Cleanup failure must not roll back a healthy deployment.
+log "Cleaning up old deployment images."
+
+if ! cleanup_images; then
+  log "Deployment succeeded, but image cleanup was incomplete." >&2
+fi
+
 log "Deployment script finished."
