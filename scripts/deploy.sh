@@ -10,6 +10,110 @@ log() {
   printf '[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"
 }
 
+cleanup_images() {
+  local manifest key reference image image_id containers
+  local images count failed=0
+  local -A keep_refs=()
+  local -A keep_ids=()
+
+  # Read both manifests before deleting anything.
+  for manifest in \
+    "$DEPLOY_DIR/release/current.env" \
+    "$DEPLOY_DIR/release/previous.env"; do
+
+    if [[ ! -r "$manifest" || ! -s "$manifest" ]]; then
+      log "Skipping cleanup: missing or empty manifest: $manifest"
+      return 1
+    fi
+
+    count=0
+
+    while IFS= read -r reference || [[ -n "$reference" ]]; do
+      # Allow blank lines and comments.
+      [[ "$reference" =~ ^[[:space:]]*$ ]] && continue
+      [[ "$reference" =~ ^[[:space:]]*# ]] && continue
+
+      if [[ "$reference" != *=* ]]; then
+        log "Skipping cleanup: invalid entry in $manifest"
+        return 1
+      fi
+
+      key="${reference%%=*}"
+      reference="${reference#*=}"
+
+      if [[ ! "$key" =~ ^[A-Z][A-Z0-9_]*_IMAGE$ ||
+        -z "$reference" ||
+        "$reference" =~ [[:space:]] ||
+        "$reference" != */* ]]; then
+        log "Skipping cleanup: invalid entry in $manifest"
+        return 1
+      fi
+
+      keep_refs["$reference"]=1
+      count=$((count + 1))
+
+      # Protect other tags pointing to retained images.
+      # Profile-only services may not have local images.
+      if image_id=$(docker image inspect \
+        --format '{{.Id}}' "$reference" 2>/dev/null); then
+        keep_ids["$image_id"]=1
+      fi
+    done <"$manifest"
+
+    if ((count == 0)); then
+      log "Skipping cleanup: no image references in $manifest"
+      return 1
+    fi
+  done
+
+  images=$(docker image ls \
+    --filter 'reference=sofianvagabond/incident-*:*' \
+    --format '{{.Repository}}:{{.Tag}}') || return 1
+
+  while IFS= read -r image; do
+    [[ -n "$image" ]] || continue
+
+    # Preserve references listed in either manifest.
+    if [[ -n "${keep_refs[$image]:-}" ]]; then
+      continue
+    fi
+
+    if ! image_id=$(docker image inspect \
+      --format '{{.Id}}' "$image"); then
+      log "Could not inspect: $image"
+      failed=1
+      continue
+    fi
+
+    # Preserve aliases of retained images.
+    if [[ -n "${keep_ids[$image_id]:-}" ]]; then
+      continue
+    fi
+
+    # Protect images used by running or stopped containers.
+    if ! containers=$(docker ps -aq \
+      --filter "ancestor=$image_id"); then
+      log "Could not check container usage: $image"
+      return 1
+    fi
+
+    if [[ -n "$containers" ]]; then
+      log "KEEP: $image is referenced by a container."
+      continue
+    fi
+
+    log "DELETE: $image"
+
+    # Never force removal.
+    if ! docker image rm "$image"; then
+      log "Could not remove: $image"
+      failed=1
+    fi
+  done <<<"$images"
+
+  return "$failed"
+}
+
 compose_for() {
   local manifest="$1"
   shift
@@ -41,33 +145,48 @@ smoke_test() {
 }
 
 if [[ $# -ne 1 ]]; then
-  echo "Usage: deploy.sh /absolute/path/to/updates.env" >&2
+  echo "Usage: deploy.sh <path-to-updates.env|--cleanup-only>" >&2
   exit 2
 fi
 
-# Resolve the supplied path before changing directories.
-updates_file=$(realpath -- "$1")
+# Resolve the updates path before changing directories.
+# Cleanup-only mode does not need an updates file.
+if [[ "$1" != "--cleanup-only" ]]; then
+  updates_file=$(realpath -- "$1")
 
-if [[ ! -f "$updates_file" || ! -r "$updates_file" ]]; then
-  echo "Updates manifest is missing or unreadable." >&2
-  exit 1
+  if [[ ! -f "$updates_file" || ! -r "$updates_file" ]]; then
+    echo "Updates manifest is missing or unreadable." >&2
+    exit 1
+  fi
 fi
 
 cd "$DEPLOY_DIR"
 
+# Serialize both deployments and standalone cleanup.
 exec 9>.deploy.lock
 flock -n 9 || {
-  log "A deployment is already running." >&2
+  log "A deployment or cleanup is already running." >&2
   exit 1
 }
+
+if [[ "$1" == "--cleanup-only" ]]; then
+  log "Starting standalone image cleanup."
+
+  if cleanup_images; then
+    log "Image cleanup finished."
+    exit 0
+  else
+    log "Image cleanup was incomplete or skipped." >&2
+    exit 1
+  fi
+fi
 
 [[ -f .env && -f release/current.env ]] || {
-  log ".env and current.env must exist." >&2
+  log ".env and release/current.env must exist." >&2
   exit 1
 }
 
-# Shell environment variables override Compose env files.
-# Remove inherited image variables so the manifests control selection.
+# Shell variables override Compose env files.
 unset IMAGE_TAG PREVIOUS_IMAGE_TAG
 unset POSTGRES_IMAGE POSTGRES_BACKUP_IMAGE VAULT_IMAGE
 unset PROMETHEUS_IMAGE BACKEND_IMAGE FRONTEND_IMAGE GRAFANA_IMAGE
@@ -83,13 +202,13 @@ cp -- "$updates_file" "$work_dir/updates.env"
 incoming="$work_dir/incoming.env"
 baseline="$work_dir/current.env"
 
-python3 scripts/merge_images.py \
+python3 "$DEPLOY_DIR/scripts/merge_images.py" \
   "$baseline" "$work_dir/updates.env" >"$incoming"
 
 log "Validating candidate release."
 compose_for "$incoming" config --quiet
 
-# Check Python syntax before making container changes.
+# Check smoke-test syntax before making container changes.
 python3 -c \
   'import ast, pathlib; ast.parse(pathlib.Path("scripts/smoke_test.py").read_text())'
 
@@ -122,110 +241,11 @@ else
   exit 1
 fi
 
-cleanup_images() {
-  local manifest key reference image image_id containers
-  local images count failed=0
-  local -A keep_refs=()
-  local -A keep_ids=()
-
-  # Read both manifests before deleting anything.
-  for manifest in \
-    "$DEPLOY_DIR/release/current.env" \
-    "$DEPLOY_DIR/release/previous.env"; do
-
-    if [[ ! -r "$manifest" || ! -s "$manifest" ]]; then
-      log "Skipping cleanup: missing or empty manifest: $manifest"
-      return 1
-    fi
-
-    count=0
-
-    while IFS= read -r reference || [[ -n "$reference" ]]; do
-      # Allow blank lines and comments.
-      [[ "$reference" =~ ^[[:space:]]*$ ]] && continue
-      [[ "$reference" =~ ^[[:space:]]*# ]] && continue
-
-      key="${reference%%=*}"
-      reference="${reference#*=}"
-
-      if [[ ! "$key" =~ ^[A-Z][A-Z0-9_]*_IMAGE$ ||
-        -z "$reference" ||
-        "$reference" =~ [[:space:]] ||
-        "$reference" != */* ]]; then
-        log "Skipping cleanup: invalid entry in $manifest"
-        return 1
-      fi
-
-      keep_refs["$reference"]=1
-      count=$((count + 1))
-
-      # Protect aliases of retained images too, including digest references.
-      # Profile-only services may not have their images downloaded locally.
-      if image_id=$(docker image inspect \
-        --format '{{.Id}}' "$reference" 2>/dev/null); then
-        keep_ids["$image_id"]=1
-      fi
-    done <"$manifest"
-
-    if ((count == 0)); then
-      log "Skipping cleanup: no image references in $manifest"
-      return 1
-    fi
-  done
-
-  images=$(docker image ls \
-    --filter 'reference=sofianvagabond/incident-*:*' \
-    --format '{{.Repository}}:{{.Tag}}') || return 1
-
-  while IFS= read -r image; do
-    [[ -n "$image" ]] || continue
-
-    # Preserve exact references listed in either manifest.
-    if [[ -n "${keep_refs[$image]:-}" ]]; then
-      continue
-    fi
-
-    if ! image_id=$(docker image inspect \
-      --format '{{.Id}}' "$image"); then
-      log "Could not inspect: $image"
-      failed=1
-      continue
-    fi
-
-    # Different tags may point to the same retained image.
-    if [[ -n "${keep_ids[$image_id]:-}" ]]; then
-      continue
-    fi
-
-    # Include running AND stopped containers.
-    if ! containers=$(docker ps -aq \
-      --filter "ancestor=$image_id"); then
-      log "Could not check container usage: $image"
-      return 1
-    fi
-
-    if [[ -n "$containers" ]]; then
-      log "KEEP: $image is referenced by a container."
-      continue
-    fi
-
-    log "DELETE: $image"
-
-    # Never force removal.
-    if ! docker image rm "$image"; then
-      log "Could not remove: $image"
-      failed=1
-    fi
-  done <<<"$images"
-
-  return "$failed"
-}
-
 # Cleanup failure must not roll back a healthy deployment.
 log "Cleaning up old deployment images."
 
 if ! cleanup_images; then
-  log "Deployment succeeded, but image cleanup was incomplete." >&2
+  log "Deployment succeeded, but image cleanup was incomplete or skipped." >&2
 fi
 
 log "Deployment script finished."
