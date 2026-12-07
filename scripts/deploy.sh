@@ -12,7 +12,7 @@ log() {
 
 cleanup_images() {
   local manifest key reference image image_id containers
-  local images count failed=0
+  local count failed=0
   local -A keep_refs=()
   local -A keep_ids=()
 
@@ -67,7 +67,7 @@ cleanup_images() {
   done
 
   images=$(docker image ls \
-    --filter 'reference=sofianvagabond/incident-*:*' \
+    --filter 'reference=381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-*:*' \
     --format '{{.Repository}}:{{.Tag}}') || return 1
 
   while IFS= read -r image; do
@@ -211,6 +211,10 @@ compose_for "$incoming" config --quiet
 # Check smoke-test syntax before making container changes.
 python3 -c \
   'import ast, pathlib; ast.parse(pathlib.Path("scripts/smoke_test.py").read_text())'
+
+log "Logging in to Amazon ECR."
+aws ecr get-login-password --region eu-north-1 |
+  docker login --username AWS --password-stdin 381904000835.dkr.ecr.eu-north-1.amazonaws.com
 
 log "Pulling candidate images."
 compose_for "$incoming" pull
