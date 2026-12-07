@@ -3,26 +3,24 @@ import sys
 from pathlib import Path
 
 REPOSITORIES = {
-    "POSTGRES_IMAGE": "sofianvagabond/incident-postgres",
-    "POSTGRES_BACKUP_IMAGE": "sofianvagabond/incident-postgres-backup",
-    "VAULT_IMAGE": "sofianvagabond/incident-vault",
+    "POSTGRES_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-postgres",
+    "POSTGRES_BACKUP_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-postgres-backup",
+    "VAULT_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-vault",
     "PROMETHEUS_IMAGE": "prom/prometheus",
-    "BACKEND_IMAGE": "sofianvagabond/incident-backend",
-    "FRONTEND_IMAGE": "sofianvagabond/incident-frontend",
-    "GRAFANA_IMAGE": "sofianvagabond/incident-grafana",
-    "WAF_IMAGE": "sofianvagabond/incident-waf",
-    "POSTGRES_EXPORTER_IMAGE": "sofianvagabond/incident-postgres-exporter",
+    "BACKEND_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-backend",
+    "FRONTEND_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-frontend",
+    "GRAFANA_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-grafana",
+    "WAF_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-waf",
+    "POSTGRES_EXPORTER_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-postgres-exporter",
     "NODE_EXPORTER_IMAGE": "prom/node-exporter",
-    "MIGRATE_IMAGE": "sofianvagabond/incident-migrate",
+    "MIGRATE_IMAGE": "381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-migrate",
 }
 
 
 def read_manifest(filename):
     entries = {}
 
-    for number, raw_line in enumerate(
-        Path(filename).read_text().splitlines(), start=1
-    ):
+    for number, raw_line in enumerate(Path(filename).read_text().splitlines(), start=1):
         line = raw_line.strip()
 
         if not line or line.startswith("#"):
