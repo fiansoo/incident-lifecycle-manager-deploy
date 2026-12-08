@@ -22,8 +22,14 @@ if parsed_url.scheme != "https" or not parsed_url.hostname:
 
 health_url = url.rstrip("/") + "/api/v1/health"
 
+ssl_context = None
+if os.environ.get("SMOKE_INSECURE") == "1":
+    ssl_context = ssl.create_default_context()
+    ssl_context.check_hostname = False
+    ssl_context.verify_mode = ssl.CERT_NONE
+
 try:
-    with urlopen(health_url, timeout=10) as response:
+    with urlopen(health_url, timeout=10, context=ssl_context) as response:
         body = response.read()
         data = json.loads(body)
 
@@ -34,9 +40,9 @@ try:
         ):
             print("FAIL: backend or database is unhealthy")
             sys.exit(1)
-    with urlopen(url, timeout=10) as response:
+    with urlopen(url, timeout=10, context=ssl_context) as response:
         if response.status != 200:
-            print("FAIL: nginx or frtonend is unhealthy")
+            print("FAIL: nginx or frontend is unhealthy")
             sys.exit(1)
 
 except HTTPError as error:

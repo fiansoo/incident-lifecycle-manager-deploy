@@ -129,7 +129,7 @@ smoke_test() {
 
   for attempt in 1 2 3; do
     if python3 "$DEPLOY_DIR/scripts/smoke_test.py" \
-      "https://13.49.95.2/api/v1/health"; then
+      "https://13.49.95.2"; then
       log "Smoke tests passed."
       return 0
     fi
