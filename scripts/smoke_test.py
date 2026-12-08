@@ -1,6 +1,9 @@
+from http.client import HTTPException
 import json
+import os
+import ssl
 import sys
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import urlopen
 
