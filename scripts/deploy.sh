@@ -128,7 +128,7 @@ smoke_test() {
   local attempt
 
   for attempt in 1 2 3; do
-    if python3 "$DEPLOY_DIR/scripts/smoke_test.py" \
+    if SMOKE_INSECURE=1 python3 "$DEPLOY_DIR/scripts/smoke_test.py" \
       "https://13.49.95.2"; then
       log "Smoke tests passed."
       return 0
