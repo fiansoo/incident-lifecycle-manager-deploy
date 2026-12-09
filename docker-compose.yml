@@ -190,8 +190,8 @@ services:
     environment:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN_FILE: /vault/token/token
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set POSTGRES_HOST}
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_SCRAPE_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
     depends_on:
       postgres:
