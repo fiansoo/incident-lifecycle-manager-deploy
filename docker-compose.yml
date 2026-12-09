@@ -1,6 +1,7 @@
 services:
   postgres:
     image: ${POSTGRES_IMAGE:?Set POSTGRES_IMAGE}
+    profiles: ["local-db"]
     container_name: incident_postgres
     environment:
       VAULT_ADDR: http://vault:8200
@@ -27,14 +28,18 @@ services:
     environment:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN_FILE: /vault/token/token
-      POSTGRES_HOST: postgres
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set POSTGRES_HOST}
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - vault_tok_backup:/vault/token:ro
       - ./backups:/backups
     networks:
       - incident_network
     depends_on:
-      postgres:
+      vault:
         condition: service_healthy
 
   vault:
@@ -43,6 +48,8 @@ services:
     cap_add:
       - IPC_LOCK
     environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set POSTGRES_HOST}
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
@@ -94,6 +101,8 @@ services:
     environment:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN_FILE: /vault/token/token
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set POSTGRES_HOST}
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       NODE_ENV: ${NODE_ENV}
       PORT: ${PORT}
       JWT_ISSUER: ${JWT_ISSUER}
@@ -107,8 +116,6 @@ services:
       IMPORT_MAX_FILE_BYTES: ${IMPORT_MAX_FILE_BYTES:-1048576}
     depends_on:
       vault:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
     healthcheck:
       test:
@@ -194,7 +201,7 @@ services:
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_SCRAPE_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
     depends_on:
-      postgres:
+      vault:
         condition: service_healthy
     restart: unless-stopped
     volumes:
@@ -220,10 +227,10 @@ services:
     environment:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN_FILE: /vault/token/token
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set POSTGRES_HOST}
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
     depends_on:
       vault:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
     volumes:
       - vault_tok_migrate:/vault/token:ro
